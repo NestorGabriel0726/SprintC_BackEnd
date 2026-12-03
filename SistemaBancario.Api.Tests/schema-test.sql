@@ -12,7 +12,7 @@ CREATE TABLE clientes (
 CREATE TABLE conta (
     conta_id VARCHAR(30) PRIMARY KEY,
     saldo DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-    tipo_de_conta VARCHAR(10) NOT NULL,
+    tipo_de_conta VARCHAR(16) NOT NULL,
     titular VARCHAR(50) NOT NULL,
     taxa_saque DECIMAL(10,2) NOT NULL DEFAULT 2.50,
     rendimento_percentual DECIMAL(7,4) NOT NULL DEFAULT 0.5000,

@@ -4,56 +4,150 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sistema Bancário · FORD ENTER</title>
+  <link rel="stylesheet" href="vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main>
-    <header>
-      <small>FORD ENTER · API REST C#</small>
-      <h1>Sistema Bancário</h1>
-      <p>Gerencie suas contas com autenticação JWT.</p>
+  <main class="container py-4 py-md-5">
+    <header class="mb-4">
+      <p class="marca mb-2">FORD ENTER · SPRINT 3</p>
+      <h1 class="display-5 fw-bold mb-2">Sistema Bancário</h1>
+      <p class="text-body-secondary mb-0">Gerencie suas contas e transações em um só lugar.</p>
     </header>
 
-    <div id="acesso">
-      <section>
-        <h2>Entrar</h2>
-        <form id="login">
-          <label>CPF<input name="cpf" inputmode="numeric" autocomplete="username" required></label>
-          <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
-          <button type="submit">Entrar</button>
-        </form>
-        <button id="toggle" class="link" type="button">Criar cadastro</button>
+    <p id="msg" class="mensagem" role="status" aria-live="polite"></p>
+
+    <div id="acesso" class="row g-4 align-items-start">
+      <section class="col-12 col-lg-5" aria-labelledby="titulo-login">
+        <div class="card border-0 shadow-sm">
+          <div class="card-body p-4">
+            <h2 id="titulo-login" class="h4">Entrar</h2>
+            <form id="login" class="vstack gap-3">
+              <div>
+                <label for="login-cpf" class="form-label">CPF</label>
+                <input id="login-cpf" class="form-control" name="cpf" inputmode="numeric" autocomplete="username" maxlength="14" required>
+              </div>
+              <div>
+                <label for="login-senha" class="form-label">Senha</label>
+                <input id="login-senha" class="form-control" name="senha" type="password" autocomplete="current-password" required>
+              </div>
+              <button class="btn btn-primary" type="submit">Entrar</button>
+            </form>
+            <button id="toggle" class="btn btn-link px-0 mt-2" aria-expanded="false" aria-controls="cadastro" type="button">Criar cadastro</button>
+          </div>
+        </div>
       </section>
 
-      <section id="cadastro" hidden>
-        <h2>Criar cadastro</h2>
-        <form id="register">
-          <label>Nome completo<input name="nome" maxlength="100" required></label>
-          <label>CPF<input name="cpf" inputmode="numeric" minlength="11" maxlength="14" required></label>
-          <label>Senha (mínimo 8 caracteres)<input name="senha" type="password" minlength="8" autocomplete="new-password" required></label>
-          <label>Endereço<input name="endereco" maxlength="100"></label>
-          <label>Data de nascimento<input name="dataNascimento" type="date"></label>
-          <button type="submit">Cadastrar</button>
-        </form>
+      <section id="cadastro" class="col-12 col-lg-7" aria-labelledby="titulo-cadastro" hidden>
+        <div class="card border-0 shadow-sm">
+          <div class="card-body p-4">
+            <h2 id="titulo-cadastro" class="h4">Criar cadastro</h2>
+            <form id="register" class="row g-3">
+              <div class="col-12">
+                <label for="cadastro-nome" class="form-label">Nome completo</label>
+                <input id="cadastro-nome" class="form-control" name="nome" autocomplete="name" maxlength="100" required>
+              </div>
+              <div class="col-12 col-sm-6">
+                <label for="cadastro-cpf" class="form-label">CPF</label>
+                <input id="cadastro-cpf" class="form-control" name="cpf" inputmode="numeric" minlength="11" maxlength="14" required>
+              </div>
+              <div class="col-12 col-sm-6">
+                <label for="cadastro-senha" class="form-label">Senha</label>
+                <input id="cadastro-senha" class="form-control" name="senha" type="password" minlength="8" autocomplete="new-password" aria-describedby="cadastro-senha-dica" required>
+                <div id="cadastro-senha-dica" class="form-text">Use pelo menos 8 caracteres.</div>
+              </div>
+              <div class="col-12 col-sm-7">
+                <label for="cadastro-endereco" class="form-label">Endereço (opcional)</label>
+                <input id="cadastro-endereco" class="form-control" name="endereco" autocomplete="street-address" maxlength="100">
+              </div>
+              <div class="col-12 col-sm-5">
+                <label for="cadastro-nascimento" class="form-label">Nascimento (opcional)</label>
+                <input id="cadastro-nascimento" class="form-control" name="dataNascimento" type="date">
+              </div>
+              <div class="col-12">
+                <button class="btn btn-primary" type="submit">Cadastrar</button>
+              </div>
+            </form>
+          </div>
+        </div>
       </section>
     </div>
 
-    <section id="painel" hidden>
-      <h2>Minhas contas <button id="sair" class="link" type="button">Sair</button></h2>
-      <form id="nova">
-        <label>Tipo de conta
-          <select name="tipo">
-            <option value="CORRENTE">Corrente</option>
-            <option value="POUPANCA">Poupança</option>
-            <option value="EMPRESARIAL">Empresarial</option>
-          </select>
-        </label>
-        <button type="submit">Criar conta</button>
-      </form>
-      <div id="contas"></div>
+    <section id="painel" class="card border-0 shadow-sm" aria-labelledby="titulo-painel" hidden>
+      <div class="card-body p-3 p-md-4">
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+          <h2 id="titulo-painel" class="h4 mb-0">Minhas contas</h2>
+          <button id="sair" class="btn btn-outline-secondary btn-sm" type="button">Sair</button>
+        </div>
+        <form id="nova" class="row gy-2 gx-3 align-items-end mb-4">
+          <div class="col-12 col-sm-6 col-lg-4">
+            <label for="nova-tipo" class="form-label">Tipo de conta</label>
+            <select id="nova-tipo" name="tipo" class="form-select">
+              <option value="CORRENTE">Corrente</option>
+              <option value="POUPANCA">Poupança</option>
+              <option value="EMPRESARIAL">Empresarial</option>
+            </select>
+          </div>
+          <div class="col-12 col-sm-auto">
+            <button class="btn btn-primary" type="submit">Criar conta</button>
+          </div>
+        </form>
+
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0" aria-label="Minhas contas bancárias">
+            <thead class="table-light">
+              <tr><th scope="col">Conta</th><th scope="col">Tipo</th><th scope="col">Saldo</th><th scope="col">Ações</th></tr>
+            </thead>
+            <tbody id="contas">
+              <tr><td colspan="4" class="text-body-secondary">Carregando contas…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
-    <p id="msg" role="status" aria-live="polite"></p>
+    <dialog id="operacao" aria-labelledby="operacao-titulo">
+      <div class="p-3 p-md-4">
+        <h2 id="operacao-titulo" class="h5 mb-3"></h2>
+        <form id="operacao-form">
+          <div id="operacao-valor-grupo" class="mb-3" hidden>
+            <label for="operacao-valor" class="form-label">Valor em reais</label>
+            <input id="operacao-valor" class="form-control" type="number" min="0.01" step="0.01" inputmode="decimal">
+          </div>
+          <div id="operacao-tipo-grupo" class="mb-3" hidden>
+            <label for="operacao-tipo" class="form-label">Novo tipo</label>
+            <select id="operacao-tipo" class="form-select">
+              <option value="CORRENTE">Corrente</option>
+              <option value="POUPANCA">Poupança</option>
+              <option value="EMPRESARIAL">Empresarial</option>
+            </select>
+          </div>
+          <p id="operacao-aviso" class="text-body-secondary" hidden>Contas com saldo ou movimentações não podem ser excluídas.</p>
+          <p id="operacao-erro" class="text-danger" role="alert" hidden></p>
+          <div class="d-flex flex-wrap justify-content-end gap-2">
+            <button id="operacao-cancelar" class="btn btn-outline-secondary" type="button">Cancelar</button>
+            <button id="operacao-confirmar" class="btn btn-primary" type="submit">Confirmar</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="historico" aria-labelledby="historico-titulo">
+      <div class="p-3 p-md-4">
+        <div class="d-flex justify-content-between align-items-center gap-3 mb-3">
+          <h2 id="historico-titulo" class="h5 mb-0">Histórico de transações</h2>
+          <form method="dialog"><button class="btn btn-outline-secondary btn-sm">Fechar</button></form>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0" aria-label="Histórico de transações">
+            <thead class="table-light">
+              <tr><th scope="col">Data</th><th scope="col">Operação</th><th scope="col">Valor</th></tr>
+            </thead>
+            <tbody id="historico-linhas"></tbody>
+          </table>
+        </div>
+      </div>
+    </dialog>
   </main>
   <script src="app.js"></script>
 </body>

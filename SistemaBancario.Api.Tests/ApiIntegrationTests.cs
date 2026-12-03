@@ -88,9 +88,18 @@ public sealed class ApiIntegrationTests(BancoApiFactory factory) : IClassFixture
         var saque = await _client.PostAsJsonAsync(
             $"/api/contas/{contaCorrenteNumero}/saques", new { valor = 10m });
         Assert.Equal(HttpStatusCode.OK, saque.StatusCode);
-        Assert.Equal(87.50m, await LerDecimal(saque, "saldo"));
-        Assert.Equal(2.50m, await LerDecimal(saque, "taxaSaque"));
-        Assert.Equal(12.50m, await LerDecimal(saque, "valorDebitado"));
+        var saqueJson = await saque.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(87.50m, saqueJson.GetProperty("saldo").GetDecimal());
+        Assert.Equal(2.50m, saqueJson.GetProperty("taxaSaque").GetDecimal());
+        Assert.Equal(12.50m, saqueJson.GetProperty("valorDebitado").GetDecimal());
+
+        var saqueSemSaldo = await _client.PostAsJsonAsync(
+            $"/api/contas/{contaCorrenteNumero}/saques", new { valor = 100m });
+        Assert.Equal(HttpStatusCode.BadRequest, saqueSemSaldo.StatusCode);
+
+        var depositoFracionado = await _client.PostAsJsonAsync(
+            $"/api/contas/{contaCorrenteNumero}/depositos", new { valor = 0.001m });
+        Assert.Equal(HttpStatusCode.BadRequest, depositoFracionado.StatusCode);
 
         var historico = await _client.GetFromJsonAsync<JsonElement>(
             $"/api/contas/{contaCorrenteNumero}/transacoes");
@@ -111,8 +120,9 @@ public sealed class ApiIntegrationTests(BancoApiFactory factory) : IClassFixture
 
         var rendimento = await _client.PostAsync($"/api/contas/{poupancaNumero}/rendimento", null);
         Assert.Equal(HttpStatusCode.OK, rendimento.StatusCode);
-        Assert.Equal(201m, await LerDecimal(rendimento, "saldo"));
-        Assert.Equal(1m, await LerDecimal(rendimento, "rendimento"));
+        var rendimentoJson = await rendimento.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(201m, rendimentoJson.GetProperty("saldo").GetDecimal());
+        Assert.Equal(1m, rendimentoJson.GetProperty("rendimento").GetDecimal());
 
         var emprestimoEmPoupanca = await _client.PostAsJsonAsync(
             $"/api/contas/{poupancaNumero}/emprestimos", new { valor = 100m });
@@ -123,8 +133,9 @@ public sealed class ApiIntegrationTests(BancoApiFactory factory) : IClassFixture
         var emprestimo = await _client.PostAsJsonAsync(
             $"/api/contas/{empresarialNumero}/emprestimos", new { valor = 3000m });
         Assert.Equal(HttpStatusCode.OK, emprestimo.StatusCode);
-        Assert.Equal(3000m, await LerDecimal(emprestimo, "saldo"));
-        Assert.Equal(2000m, await LerDecimal(emprestimo, "limiteDisponivel"));
+        var emprestimoJson = await emprestimo.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(3000m, emprestimoJson.GetProperty("saldo").GetDecimal());
+        Assert.Equal(2000m, emprestimoJson.GetProperty("limiteDisponivel").GetDecimal());
 
         var acimaDoLimite = await _client.PostAsJsonAsync(
             $"/api/contas/{empresarialNumero}/emprestimos", new { valor = 2001m });
@@ -160,6 +171,13 @@ public sealed class ApiIntegrationTests(BancoApiFactory factory) : IClassFixture
 
         var tentativaAcessoOutroTitular = await _client.GetAsync($"/api/contas/{numeroSegundoCliente}");
         Assert.Equal(HttpStatusCode.NotFound, tentativaAcessoOutroTitular.StatusCode);
+
+        var editarContaDeOutro = await _client.PutAsJsonAsync($"/api/contas/{numeroSegundoCliente}", new { tipo = "POUPANCA" });
+        Assert.Equal(HttpStatusCode.NotFound, editarContaDeOutro.StatusCode);
+        var excluirContaDeOutro = await _client.DeleteAsync($"/api/contas/{numeroSegundoCliente}");
+        Assert.Equal(HttpStatusCode.NotFound, excluirContaDeOutro.StatusCode);
+        var minhasContas = await _client.GetFromJsonAsync<JsonElement>("/api/contas");
+        Assert.DoesNotContain(minhasContas.EnumerateArray(), c => c.GetProperty("numeroConta").GetString() == numeroSegundoCliente);
 
         var historicoContaInexistente = await _client.GetAsync("/api/contas/conta-inexistente/transacoes");
         Assert.Equal(HttpStatusCode.NotFound, historicoContaInexistente.StatusCode);

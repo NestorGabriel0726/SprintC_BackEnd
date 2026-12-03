@@ -1,467 +1,215 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
 using SistemaBancario.Api.Models;
 
+using SistemaBancario.Api.DTOs;
+
 namespace SistemaBancario.Api.Data;
 
-public sealed class BancoRepository(IConfiguration configuration)
+public sealed class BancoRepository(BancoDbContext db) : IBancoRepository
 {
-    private MySqlConnection CriarConexao() =>
-        new(configuration.GetConnectionString("Banco")
-            ?? throw new InvalidOperationException("ConnectionStrings:Banco não foi configurada."));
+    private static readonly PasswordHasher<UsuarioDb> Hasher = new();
 
     public async Task<(string id, string nome, string cpf)?> Login(string cpf, string senha)
     {
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
+        var usuario = await db.Usuarios.Include(u => u.Cliente)
+            .SingleOrDefaultAsync(u => u.Cliente.Cpf == cpf);
+        if (usuario?.Cliente is not { Nome: not null, Cpf: not null } cliente ||
+            usuario.SenhaHash.StartsWith("$2", StringComparison.Ordinal))
+            return null;
 
-        await using var command = new MySqlCommand(
-            """
-            SELECT u.titular_id, p.nome, p.cpf, u.senha_hash
-            FROM api_usuarios u
-            INNER JOIN clientes p ON p.titular_id = u.titular_id
-            WHERE REPLACE(REPLACE(REPLACE(p.cpf, '.', ''), '-', ''), ' ', '') = @cpf
-            LIMIT 1
-            """, connection);
-        command.Parameters.AddWithValue("@cpf", cpf);
-
-        await using var reader = await command.ExecuteReaderAsync();
-        if (!await reader.ReadAsync()) return null;
-
-        var id = reader.GetString("titular_id");
-        var nome = reader.GetString("nome");
-        var cpfArmazenado = reader.GetString("cpf");
-        var hash = reader.GetString("senha_hash");
-
-        return BCrypt.Net.BCrypt.Verify(senha, hash)
-            ? (id, nome, cpfArmazenado)
-            : null;
+        var verificacao = Hasher.VerifyHashedPassword(usuario, usuario.SenhaHash, senha);
+        if (verificacao == PasswordVerificationResult.Failed) return null;
+        if (verificacao == PasswordVerificationResult.SuccessRehashNeeded)
+        {
+            usuario.SenhaHash = Hasher.HashPassword(usuario, senha);
+            await db.SaveChangesAsync();
+        }
+        return (cliente.Id, cliente.Nome, cliente.Cpf);
     }
 
     public async Task<string> Registrar(string nome, string cpf, string senha, string? endereco, DateTime? nascimento)
     {
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-        await using var transaction = await connection.BeginTransactionAsync();
-
-        await using (var check = new MySqlCommand(
-            """
-            SELECT COUNT(*)
-            FROM clientes
-            WHERE REPLACE(REPLACE(REPLACE(cpf, '.', ''), '-', ''), ' ', '') = @cpf
-            """, connection, transaction))
-        {
-            check.Parameters.AddWithValue("@cpf", cpf);
-            if (Convert.ToInt32(await check.ExecuteScalarAsync()) > 0)
-                throw new InvalidOperationException("CPF já cadastrado.");
-        }
+        // Os CPFs do SQL original podem conter pontuação; os novos são normalizados.
+        if (await db.Clientes.AnyAsync(c => c.Cpf != null &&
+            c.Cpf.Replace(".", "").Replace("-", "").Replace(" ", "") == cpf))
+            throw new InvalidOperationException("CPF já cadastrado.");
 
         var id = "cli_" + Guid.NewGuid().ToString("N")[..12];
-        await using (var command = new MySqlCommand(
-            """
-            INSERT INTO clientes(titular_id, nome, cpf, endereco, data_de_nascimento)
-            VALUES(@id, @nome, @cpf, @endereco, @nascimento)
-            """, connection, transaction))
+        var usuario = new UsuarioDb
         {
-            command.Parameters.AddWithValue("@id", id);
-            command.Parameters.AddWithValue("@nome", nome);
-            command.Parameters.AddWithValue("@cpf", cpf);
-            command.Parameters.AddWithValue("@endereco", (object?)endereco ?? DBNull.Value);
-            command.Parameters.AddWithValue("@nascimento", (object?)nascimento?.Date ?? DBNull.Value);
-            await command.ExecuteNonQueryAsync();
-        }
-
-        await using (var command = new MySqlCommand(
-            "INSERT INTO api_usuarios(titular_id, senha_hash) VALUES(@id, @hash)",
-            connection, transaction))
+            ClienteId = id,
+            Cliente = new ClienteDb { Id = id, Nome = nome, Cpf = cpf, Endereco = endereco, Nascimento = nascimento?.Date }
+        };
+        usuario.SenhaHash = Hasher.HashPassword(usuario, senha);
+        db.Usuarios.Add(usuario);
+        try { await db.SaveChangesAsync(); }
+        catch (DbUpdateException ex) when (ChaveDuplicada(ex))
         {
-            command.Parameters.AddWithValue("@id", id);
-            command.Parameters.AddWithValue("@hash", BCrypt.Net.BCrypt.HashPassword(senha));
-            await command.ExecuteNonQueryAsync();
+            throw new InvalidOperationException("CPF já cadastrado.", ex);
         }
-
-        await transaction.CommitAsync();
         return id;
     }
 
-    public async Task<List<object>> Contas(string titularId)
+    private IQueryable<ContaDb> ContasDoTitular(string titularId) =>
+        db.Contas.AsNoTracking().Where(c => c.TitularId == titularId);
+
+    private static ContaResponse Exibir(ContaDb c) =>
+        new(c.Numero, c.Saldo, c.Tipo ?? "", c.Cliente?.Nome ?? "");
+
+    public async Task<List<ContaResponse>> Contas(string titularId) =>
+        (await ContasDoTitular(titularId).Include(c => c.Cliente).OrderBy(c => c.Numero).ToListAsync())
+        .Select(Exibir).ToList();
+
+    public async Task<ContaResponse?> Conta(string titularId, string numero)
     {
-        var contas = new List<object>();
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
+        var conta = await ContasDoTitular(titularId).Include(c => c.Cliente).SingleOrDefaultAsync(c => c.Numero == numero);
+        return conta is null ? null : Exibir(conta);
+    }
 
-        await using var command = new MySqlCommand(
-            """
-            SELECT a.conta_id, a.saldo, a.tipo_de_conta, p.nome
-            FROM conta a
-            INNER JOIN clientes p ON p.titular_id = a.titular
-            WHERE a.titular = @titular
-            ORDER BY a.conta_id
-            """, connection);
-        command.Parameters.AddWithValue("@titular", titularId);
-
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
+    public async Task<ContaResponse> Criar(string titularId, string tipo)
+    {
+        var titular = await db.Clientes.AsNoTracking().SingleAsync(c => c.Id == titularId);
+        for (var i = 0; i < 5; i++)
         {
-            contas.Add(new
+            var entidade = new ContaDb
             {
-                numeroConta = reader.GetString(0),
-                saldo = reader.GetDecimal(1),
-                tipo = reader.GetString(2),
-                titular = reader.GetString(3)
-            });
+                Numero = $"{Random.Shared.Next(10000, 100000)}-{Random.Shared.Next(0, 10)}",
+                TitularId = titularId, Tipo = tipo
+            };
+            db.Contas.Add(entidade);
+            try
+            {
+                await db.SaveChangesAsync();
+                return new(entidade.Numero, entidade.Saldo, tipo, titular.Nome ?? "");
+            }
+            catch (DbUpdateException ex) when (ChaveDuplicada(ex))
+            {
+                db.Entry(entidade).State = EntityState.Detached;
+            }
         }
-
-        return contas;
-    }
-
-    public async Task<object?> Conta(string titularId, string numero)
-    {
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-
-        await using var command = new MySqlCommand(
-            """
-            SELECT a.conta_id, a.saldo, a.tipo_de_conta, p.nome
-            FROM conta a
-            INNER JOIN clientes p ON p.titular_id = a.titular
-            WHERE a.titular = @titular AND a.conta_id = @numero
-            LIMIT 1
-            """, connection);
-        command.Parameters.AddWithValue("@titular", titularId);
-        command.Parameters.AddWithValue("@numero", numero);
-
-        await using var reader = await command.ExecuteReaderAsync();
-        if (!await reader.ReadAsync()) return null;
-
-        return new
-        {
-            numeroConta = reader.GetString(0),
-            saldo = reader.GetDecimal(1),
-            tipo = reader.GetString(2),
-            titular = reader.GetString(3)
-        };
-    }
-
-    public async Task<object> Criar(string titularId, string tipo)
-    {
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-
-        for (var attempt = 0; attempt < 5; attempt++)
-        {
-            var numero = Random.Shared.Next(10000, 99999) + "-" + Random.Shared.Next(0, 10);
-            await using var command = new MySqlCommand(
-                """
-                INSERT IGNORE INTO conta
-                    (conta_id, saldo, tipo_de_conta, titular, taxa_saque, rendimento_percentual, limite_emprestimo)
-                VALUES
-                    (@numero, 0, @tipo, @titular, 2.50, 0.5000, 5000.00)
-                """, connection);
-            command.Parameters.AddWithValue("@numero", numero);
-            command.Parameters.AddWithValue("@tipo", tipo);
-            command.Parameters.AddWithValue("@titular", titularId);
-
-            if (await command.ExecuteNonQueryAsync() == 1)
-                return (await Conta(titularId, numero))!;
-        }
-
         throw new InvalidOperationException("Não foi possível gerar um número de conta único. Tente novamente.");
     }
 
+    private static bool ChaveDuplicada(DbUpdateException ex) => ex.InnerException is MySqlException { Number: 1062 };
+
+    // A linha da conta é bloqueada antes de ler o saldo. Materializamos sem compor
+    // a consulta, para manter FOR UPDATE no SELECT externo da transação.
+    private async Task<ContaDb?> Bloquear(string titularId, string numero) =>
+        (await db.Contas.FromSqlInterpolated(
+            $"SELECT * FROM conta WHERE conta_id = {numero} AND titular = {titularId} FOR UPDATE").ToListAsync())
+        .SingleOrDefault();
+
+    private async Task<bool> TemVinculos(string numero) =>
+        await db.Transacoes.AnyAsync(t => t.ContaId == numero)
+        || await db.Cartoes.AnyAsync(c => c.ContaId == numero)
+        || await db.Emprestimos.AnyAsync(e => e.ContaId == numero);
+
     public async Task<bool> Atualizar(string titularId, string numero, string tipo)
     {
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-        await using var transaction = await connection.BeginTransactionAsync();
-
-        await using (var select = new MySqlCommand(
-            "SELECT saldo FROM conta WHERE conta_id = @numero AND titular = @titular FOR UPDATE",
-            connection, transaction))
-        {
-            select.Parameters.AddWithValue("@numero", numero);
-            select.Parameters.AddWithValue("@titular", titularId);
-            var saldo = await select.ExecuteScalarAsync();
-            if (saldo is null || saldo is DBNull || Convert.ToDecimal(saldo) != 0m) return false;
-        }
-
-        await using (var check = new MySqlCommand(
-            """
-            SELECT
-                EXISTS(SELECT 1 FROM transacoes WHERE conta_id = @numero)
-                OR EXISTS(SELECT 1 FROM cartoes WHERE conta_id = @numero)
-                OR EXISTS(SELECT 1 FROM emprestimos WHERE conta_solicitante = @numero)
-            """, connection, transaction))
-        {
-            check.Parameters.AddWithValue("@numero", numero);
-            if (Convert.ToInt32(await check.ExecuteScalarAsync()) != 0) return false;
-        }
-
-        await using (var update = new MySqlCommand(
-            """
-            UPDATE conta
-            SET tipo_de_conta = @tipo,
-                taxa_saque = 2.50,
-                rendimento_percentual = 0.5000,
-                limite_emprestimo = 5000.00
-            WHERE conta_id = @numero AND titular = @titular
-            """, connection, transaction))
-        {
-            update.Parameters.AddWithValue("@tipo", tipo);
-            update.Parameters.AddWithValue("@numero", numero);
-            update.Parameters.AddWithValue("@titular", titularId);
-            await update.ExecuteNonQueryAsync();
-        }
-
-        await transaction.CommitAsync();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var conta = await Bloquear(titularId, numero);
+        if (conta is null || conta.Saldo != 0m || await TemVinculos(numero)) return false;
+        conta.Tipo = tipo;
+        conta.TaxaSaque = 2.50m;
+        conta.RendimentoPercentual = .5m;
+        conta.LimiteEmprestimo = 5000m;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
         return true;
     }
 
     public async Task<bool> Excluir(string titularId, string numero)
     {
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-        await using var transaction = await connection.BeginTransactionAsync();
-
-        await using (var select = new MySqlCommand(
-            "SELECT saldo FROM conta WHERE conta_id = @numero AND titular = @titular FOR UPDATE",
-            connection, transaction))
-        {
-            select.Parameters.AddWithValue("@numero", numero);
-            select.Parameters.AddWithValue("@titular", titularId);
-            var saldo = await select.ExecuteScalarAsync();
-            if (saldo is null || saldo is DBNull || Convert.ToDecimal(saldo) != 0m) return false;
-        }
-
-        await using (var check = new MySqlCommand(
-            """
-            SELECT
-                EXISTS(SELECT 1 FROM transacoes WHERE conta_id = @numero)
-                OR EXISTS(SELECT 1 FROM cartoes WHERE conta_id = @numero)
-                OR EXISTS(SELECT 1 FROM emprestimos WHERE conta_solicitante = @numero)
-            """, connection, transaction))
-        {
-            check.Parameters.AddWithValue("@numero", numero);
-            if (Convert.ToInt32(await check.ExecuteScalarAsync()) != 0) return false;
-        }
-
-        await using (var delete = new MySqlCommand(
-            "DELETE FROM conta WHERE conta_id = @numero AND titular = @titular",
-            connection, transaction))
-        {
-            delete.Parameters.AddWithValue("@numero", numero);
-            delete.Parameters.AddWithValue("@titular", titularId);
-            var deleted = await delete.ExecuteNonQueryAsync() > 0;
-            await transaction.CommitAsync();
-            return deleted;
-        }
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var conta = await Bloquear(titularId, numero);
+        if (conta is null || conta.Saldo != 0m || await TemVinculos(numero)) return false;
+        db.Contas.Remove(conta);
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return true;
     }
 
     public async Task<MovimentacaoResultado?> Movimentar(string titularId, string numero, decimal valor, bool credito)
     {
-        if (valor <= 0) throw new ArgumentOutOfRangeException(nameof(valor), "O valor deve ser positivo.");
-
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-        await using var transaction = await connection.BeginTransactionAsync();
-
-        var registro = await ObterContaBloqueada(connection, transaction, titularId, numero);
-        if (registro is null) return null;
-
-        var conta = MapearConta(registro);
-        decimal taxa = 0m;
-
-        if (credito)
-        {
-            conta.Depositar(valor);
-        }
-        else
-        {
-            conta.Sacar(valor);
-            if (conta is ContaCorrente corrente) taxa = corrente.TaxaSaque;
-        }
-
-        var valorRegistrado = credito ? valor : valor + taxa;
-        await AtualizarSaldo(connection, transaction, numero, conta.Saldo);
-        await InserirTransacao(connection, transaction, numero, credito ? "CREDITO" : "DEBITO", valorRegistrado);
-        await transaction.CommitAsync();
-
-        return new MovimentacaoResultado(conta.Saldo, taxa, valorRegistrado);
+        ValidarValor(valor);
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var entidade = await Bloquear(titularId, numero);
+        if (entidade is null) return null;
+        var conta = ParaDominio(entidade, titularId);
+        var taxa = !credito && conta is ContaCorrente corrente ? corrente.TaxaSaque : 0m;
+        var saldo = credito ? conta.Depositar(valor) : conta.Sacar(valor);
+        entidade.Saldo = ValidarSaldo(saldo);
+        RegistrarTransacao(numero, credito ? "CREDITO" : "DEBITO", valor + taxa);
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return new(saldo, taxa, valor + taxa);
     }
 
     public async Task<RendimentoResultado?> AplicarRendimento(string titularId, string numero)
     {
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-        await using var transaction = await connection.BeginTransactionAsync();
-
-        var registro = await ObterContaBloqueada(connection, transaction, titularId, numero);
-        if (registro is null) return null;
-        if (!string.Equals(registro.Tipo, "POUPANCA", StringComparison.OrdinalIgnoreCase))
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var entidade = await Bloquear(titularId, numero);
+        if (entidade is null) return null;
+        if (ParaDominio(entidade, titularId) is not ContaPoupanca conta)
             throw new InvalidOperationException("O rendimento só pode ser aplicado em uma conta poupança.");
-
-        var conta = (ContaPoupanca)MapearConta(registro);
-        var saldoAnterior = conta.Saldo;
-        var novoSaldo = conta.AplicarRendimento();
-        var valorRendimento = novoSaldo - saldoAnterior;
-
-        await AtualizarSaldo(connection, transaction, numero, novoSaldo);
-        if (valorRendimento > 0)
-            await InserirTransacao(connection, transaction, numero, "RENDIMENTO", valorRendimento);
-
-        await transaction.CommitAsync();
-        return new RendimentoResultado(novoSaldo, valorRendimento);
+        var rendimento = conta.AplicarRendimento() - entidade.Saldo;
+        entidade.Saldo = ValidarSaldo(conta.Saldo);
+        if (rendimento > 0m) RegistrarTransacao(numero, "RENDIMENTO", rendimento);
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return new(conta.Saldo, rendimento);
     }
 
     public async Task<EmprestimoResultado?> RealizarEmprestimo(string titularId, string numero, decimal valor)
     {
-        if (valor <= 0) throw new ArgumentOutOfRangeException(nameof(valor), "O empréstimo deve ser positivo.");
-
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-        await using var transaction = await connection.BeginTransactionAsync();
-
-        var registro = await ObterContaBloqueada(connection, transaction, titularId, numero);
-        if (registro is null) return null;
-        if (!string.Equals(registro.Tipo, "EMPRESARIAL", StringComparison.OrdinalIgnoreCase))
+        ValidarValor(valor);
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var entidade = await Bloquear(titularId, numero);
+        if (entidade is null) return null;
+        if (ParaDominio(entidade, titularId) is not ContaEmpresarial conta)
             throw new InvalidOperationException("Empréstimos só estão disponíveis para contas empresariais.");
-
-        var conta = (ContaEmpresarial)MapearConta(registro);
-        var novoSaldo = conta.RealizarEmprestimo(valor);
-
-        await using (var update = new MySqlCommand(
-            """
-            UPDATE conta
-            SET saldo = @saldo, limite_emprestimo = @limite
-            WHERE conta_id = @numero AND titular = @titular
-            """, connection, transaction))
-        {
-            update.Parameters.AddWithValue("@saldo", novoSaldo);
-            update.Parameters.AddWithValue("@limite", conta.LimiteEmprestimo);
-            update.Parameters.AddWithValue("@numero", numero);
-            update.Parameters.AddWithValue("@titular", titularId);
-            await update.ExecuteNonQueryAsync();
-        }
-
-        await InserirTransacao(connection, transaction, numero, "EMPRESTIMO", valor);
-        await transaction.CommitAsync();
-
-        return new EmprestimoResultado(novoSaldo, conta.LimiteEmprestimo, valor);
+        entidade.Saldo = ValidarSaldo(conta.RealizarEmprestimo(valor));
+        entidade.LimiteEmprestimo = conta.LimiteEmprestimo;
+        db.Emprestimos.Add(new EmprestimoDb { ContaId = numero, TitularId = titularId });
+        RegistrarTransacao(numero, "EMPRESTIMO", valor);
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return new(conta.Saldo, conta.LimiteEmprestimo, valor);
     }
 
-    public async Task<List<object>?> Historico(string titularId, string numero)
+    public async Task<List<TransacaoResponse>?> Historico(string titularId, string numero)
     {
-        var historico = new List<object>();
-        await using var connection = CriarConexao();
-        await connection.OpenAsync();
-
-        await using (var check = new MySqlCommand(
-            "SELECT COUNT(*) FROM conta WHERE conta_id = @numero AND titular = @titular",
-            connection))
-        {
-            check.Parameters.AddWithValue("@numero", numero);
-            check.Parameters.AddWithValue("@titular", titularId);
-            if (Convert.ToInt32(await check.ExecuteScalarAsync()) == 0) return null;
-        }
-
-        await using var command = new MySqlCommand(
-            """
-            SELECT t.id_transacao, t.tipo_movimentacao, t.valor_movimentacao, t.data_movimentacao
-            FROM transacoes t
-            INNER JOIN conta a ON a.conta_id = t.conta_id
-            WHERE a.titular = @titular AND a.conta_id = @numero
-            ORDER BY t.data_movimentacao DESC, t.id_transacao DESC
-            """, connection);
-        command.Parameters.AddWithValue("@titular", titularId);
-        command.Parameters.AddWithValue("@numero", numero);
-
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-        {
-            historico.Add(new
-            {
-                id = reader.GetInt32(0),
-                tipo = reader.GetString(1),
-                valor = reader.GetDecimal(2),
-                data = reader.GetDateTime(3)
-            });
-        }
-
-        return historico;
+        var minhaConta = ContasDoTitular(titularId).Where(c => c.Numero == numero);
+        if (!await minhaConta.AnyAsync()) return null;
+        return await db.Transacoes.AsNoTracking()
+            .Where(t => minhaConta.Any(c => c.Numero == t.ContaId))
+            .OrderByDescending(t => t.Data).ThenByDescending(t => t.Id)
+            .Select(t => new TransacaoResponse(t.Id, t.Tipo, t.Valor, t.Data)).ToListAsync();
     }
 
-    private static async Task<ContaRegistro?> ObterContaBloqueada(
-        MySqlConnection connection, MySqlTransaction transaction, string titularId, string numero)
+    private void RegistrarTransacao(string numero, string tipo, decimal valor) =>
+        db.Transacoes.Add(new TransacaoDb { ContaId = numero, Tipo = tipo, Valor = valor });
+
+    private const decimal SaldoMaximo = 99_999_999.99m;
+
+    private static void ValidarValor(decimal valor)
     {
-        await using var command = new MySqlCommand(
-            """
-            SELECT a.conta_id, a.saldo, a.tipo_de_conta, a.taxa_saque,
-                   a.rendimento_percentual, a.limite_emprestimo, p.nome
-            FROM conta a
-            INNER JOIN clientes p ON p.titular_id = a.titular
-            WHERE a.conta_id = @numero AND a.titular = @titular
-            FOR UPDATE
-            """, connection, transaction);
-        command.Parameters.AddWithValue("@numero", numero);
-        command.Parameters.AddWithValue("@titular", titularId);
-
-        await using var reader = await command.ExecuteReaderAsync();
-        if (!await reader.ReadAsync()) return null;
-
-        return new ContaRegistro(
-            reader.GetString(0),
-            reader.GetDecimal(1),
-            reader.GetString(2),
-            reader.GetDecimal(3),
-            reader.GetDecimal(4),
-            reader.GetDecimal(5),
-            reader.GetString(6));
+        if (valor <= 0m || valor > SaldoMaximo || decimal.Round(valor, 2) != valor)
+            throw new InvalidOperationException("Informe um valor positivo com até duas casas decimais.");
     }
 
-    private static ContaBancaria MapearConta(ContaRegistro registro) =>
-        registro.Tipo.ToUpperInvariant() switch
-        {
-            "CORRENTE" => new ContaCorrente(
-                registro.Numero, "", registro.Titular, registro.Saldo, registro.TaxaSaque),
-            "POUPANCA" => new ContaPoupanca(
-                registro.Numero, "", registro.Titular, registro.Saldo, registro.RendimentoPercentual),
-            "EMPRESARIAL" => new ContaEmpresarial(
-                registro.Numero, "", registro.Titular, registro.Saldo, registro.LimiteEmprestimo),
-            _ => throw new InvalidOperationException("Tipo de conta não reconhecido no banco de dados.")
-        };
+    private static decimal ValidarSaldo(decimal saldo) =>
+        saldo <= SaldoMaximo ? saldo : throw new InvalidOperationException("O valor excede o saldo máximo da conta.");
 
-    private static async Task AtualizarSaldo(
-        MySqlConnection connection, MySqlTransaction transaction, string numero, decimal saldo)
+    private static ContaBancaria ParaDominio(ContaDb c, string titularId) => c.Tipo?.ToUpperInvariant() switch
     {
-        await using var command = new MySqlCommand(
-            "UPDATE conta SET saldo = @saldo WHERE conta_id = @numero",
-            connection, transaction);
-        command.Parameters.AddWithValue("@saldo", saldo);
-        command.Parameters.AddWithValue("@numero", numero);
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private static async Task InserirTransacao(
-        MySqlConnection connection, MySqlTransaction transaction, string numero, string tipo, decimal valor)
-    {
-        await using var command = new MySqlCommand(
-            """
-            INSERT INTO transacoes(conta_id, tipo_movimentacao, valor_movimentacao)
-            VALUES(@numero, @tipo, @valor)
-            """, connection, transaction);
-        command.Parameters.AddWithValue("@numero", numero);
-        command.Parameters.AddWithValue("@tipo", tipo);
-        command.Parameters.AddWithValue("@valor", valor);
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private sealed record ContaRegistro(
-        string Numero,
-        decimal Saldo,
-        string Tipo,
-        decimal TaxaSaque,
-        decimal RendimentoPercentual,
-        decimal LimiteEmprestimo,
-        string Titular);
+        "CORRENTE" => new ContaCorrente(c.Numero, titularId, "", c.Saldo, c.TaxaSaque),
+        "POUPANCA" => new ContaPoupanca(c.Numero, titularId, "", c.Saldo, c.RendimentoPercentual),
+        "EMPRESARIAL" => new ContaEmpresarial(c.Numero, titularId, "", c.Saldo, c.LimiteEmprestimo),
+        _ => throw new InvalidOperationException("Tipo de conta não reconhecido no banco de dados.")
+    };
 }
 
 public sealed record MovimentacaoResultado(decimal Saldo, decimal TaxaSaque, decimal ValorMovimentado);

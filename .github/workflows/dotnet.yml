@@ -9,12 +9,15 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        schema: [ef, sql-original]
     services:
       mysql:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: sistema_bancario
         ports:
           - 3306:3306
         options: >-
@@ -23,7 +26,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     env:
-      Jwt__Secret: chave-exclusiva-de-integracao-com-mais-de-32-bytes
+      ConnectionStrings__Banco: Server=127.0.0.1;Port=3306;Database=sistema_bancario;User ID=root;Password=root;
       SCT_TEST_DB: Server=127.0.0.1;Port=3306;Database=sistema_bancario;User ID=root;Password=root;
     steps:
       - uses: actions/checkout@v4
@@ -31,16 +34,28 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Prepare MySQL test schema
+      - name: Restore and build
         run: |
-          for attempt in {1..30}; do
-            mysqladmin ping -h 127.0.0.1 -uroot -proot && break
-            sleep 2
-          done
-          mysql -h 127.0.0.1 -uroot -proot sistema_bancario < SistemaBancario.Api.Tests/schema-test.sql
-      - name: Restore
-        run: dotnet restore SistemaBancario.slnx
-      - name: Build
-        run: dotnet build SistemaBancario.slnx --configuration Release --no-restore
+          dotnet restore SistemaBancario.slnx
+          dotnet build SistemaBancario.slnx --configuration Release --no-restore
+      - name: Apply EF Core migrations
+        if: matrix.schema == 'ef'
+        run: |
+          dotnet tool restore
+          dotnet ef database update --project SistemaBancario.Api --configuration Release --no-build
+          dotnet ef migrations has-pending-model-changes --project SistemaBancario.Api --configuration Release --no-build
+      - name: Load the original Sprint SQL and its incremental migration
+        if: matrix.schema == 'sql-original'
+        env:
+          MYSQL_PWD: root
+        run: |
+          set -euo pipefail
+          git clone --quiet https://github.com/NestorGabriel0726/Sprint_SQL.git "$RUNNER_TEMP/sprint-sql"
+          git -C "$RUNNER_TEMP/sprint-sql" checkout --quiet 3cb27e40d6f37f4b84ea0833f964b7ffb5636129
+          mysql --default-character-set=utf8mb4 -h 127.0.0.1 -uroot < "$RUNNER_TEMP/sprint-sql/Sprint_SQL_Nestor_Gabriel_Oliveira_Ramos.sql" >/dev/null
+          mysql --default-character-set=utf8mb4 -h 127.0.0.1 -uroot < "$RUNNER_TEMP/sprint-sql/Sprint_SQL_API_Migration.sql"
+          mysql --default-character-set=utf8mb4 -h 127.0.0.1 -uroot < "$RUNNER_TEMP/sprint-sql/Sprint_SQL_API_Tipo_Conta.sql"
       - name: Unit and HTTP integration tests
-        run: dotnet test SistemaBancario.slnx --configuration Release --no-build --verbosity normal
+        run: |
+          export Jwt__Secret="$(openssl rand -hex 32)"
+          dotnet test SistemaBancario.slnx --configuration Release --no-build --verbosity normal

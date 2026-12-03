@@ -1,1 +1,30 @@
-:root{font-family:Arial,sans-serif;color:#182230;background:#f2f5f9}body{margin:0}main{max-width:700px;margin:40px auto;padding:16px}header small{color:#175cd3;font-weight:bold;letter-spacing:2px}h1{font-size:38px}section{background:white;padding:22px;margin:16px 0;border:1px solid #e2e8f0;border-radius:14px}label{display:block;margin:12px 0;font-weight:bold}input,select{display:block;width:100%;padding:12px;margin-top:6px;border:1px solid #cbd5e1;border-radius:8px;box-sizing:border-box}button{padding:11px 16px;border:0;border-radius:8px;background:#175cd3;color:white;font-weight:bold;cursor:pointer}.link{background:none;color:#175cd3}.item{padding:14px;border:1px solid #ddd;border-radius:9px;margin:12px 0}.item button{margin:4px}#msg{color:#175cd3;font-weight:bold}
+body {
+  min-height: 100vh;
+  background: #f2f5f9;
+  color: #182230;
+}
+
+.marca {
+  color: #175cd3;
+  font-size: .8rem;
+  font-weight: 700;
+  letter-spacing: .11em;
+}
+
+[hidden] { display: none !important; }
+
+.mensagem:empty { display: none; }
+.conta-identificador, .conta-saldo { white-space: nowrap; }
+.conta-acoes { min-width: 11rem; }
+
+dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 1rem;
+  color: inherit;
+  box-shadow: 0 .75rem 2rem rgb(24 34 48 / .16);
+}
+
+dialog::backdrop { background: rgb(24 34 48 / .55); }

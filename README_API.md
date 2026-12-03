@@ -1,74 +1,56 @@
-# API REST — Sistema Bancário
+# Sprint 3 | Sistema bancário
 
-A API ASP.NET Core em .NET 10 complementa o projeto console original, que permanece preservado. A solução mantém o modelo orientado a objetos com `ContaBancaria` abstrata e as subclasses `ContaCorrente`, `ContaPoupanca` e `ContaEmpresarial`. A API usa `decimal` para valores monetários, MySQL para persistência e JWT Bearer para autenticação.
+API REST em ASP.NET Core (.NET 10) com MySQL 8.4, autenticação JWT e interface responsiva em Bootstrap. O projeto de console original continua na solução.
 
-## Preparação do ambiente
+- [Backend e interface](https://github.com/NestorGabriel0726/SprintC_BackEnd/tree/feature/api-rest-jwt)
+- [Banco SQL original e migração incremental](https://github.com/NestorGabriel0726/Sprint_SQL/tree/feature/schema-api)
 
-1. Instale o .NET 10 SDK e MySQL 8.0.16 ou superior.
-2. Execute o script original `Sprint_SQL_Nestor_Gabriel_Oliveira_Ramos.sql` do repositório `Sprint_SQL`.
-3. Execute `Sprint_SQL_API_Migration.sql` do repositório `Sprint_SQL`. A migração adiciona a tabela de autenticação e os parâmetros das modalidades bancárias sem recriar as tabelas originais.
-4. Na pasta `SistemaBancario.Api`, configure os segredos localmente; não coloque senhas ou chaves no Git:
+## Executar localmente
 
-   ```powershell
-   dotnet user-secrets init
-   dotnet user-secrets set "Jwt:Secret" "SUBSTITUA_POR_UMA_CHAVE_ALEATORIA_COM_PELO_MENOS_32_BYTES"
-   dotnet user-secrets set "ConnectionStrings:Banco" "Server=localhost;Port=3306;Database=sistema_bancario;User ID=root;Password=SUA_SENHA;"
-   ```
+Instale o SDK .NET 10, MySQL 8.4 e use VS Code ou uma versão do Visual Studio compatível com .NET 10. Execute os comandos na pasta que contém `SistemaBancario.slnx`.
 
-5. Na raiz da solução, execute:
-
-   ```powershell
-   dotnet restore SistemaBancario.slnx
-   dotnet run --project SistemaBancario.Api
-   ```
-
-6. Abra a URL exibida no terminal. A documentação interativa fica em `/swagger` e o frontend fica na página inicial.
-
-## Autenticação
-
-- `POST /api/auth/registrar`: cadastra um novo cliente e gera o primeiro token.
-- `POST /api/auth/login`: valida CPF e senha e gera um token.
-- O CPF é aceito com ou sem pontuação, mas deve conter 11 dígitos.
-- A senha é armazenada com BCrypt; a senha em texto puro nunca é gravada.
-- As rotas de contas exigem `Authorization: Bearer <token>`.
-- O JWT valida emissor, público-alvo, assinatura e expiração. O titular é identificado pela claim `NameIdentifier`.
-
-## Rotas
-
-| Método | Rota | Finalidade |
-|---|---|---|
-| GET | `/api/health` | Verificar disponibilidade |
-| GET | `/api/contas` | Listar contas do titular autenticado |
-| GET | `/api/contas/{numero}` | Consultar uma conta |
-| POST | `/api/contas` | Criar conta corrente, poupança ou empresarial |
-| PUT | `/api/contas/{numero}` | Alterar modalidade de conta sem saldo, movimentações ou vínculos |
-| DELETE | `/api/contas/{numero}` | Excluir conta sem saldo, movimentações ou vínculos |
-| POST | `/api/contas/{numero}/depositos` | Depositar |
-| POST | `/api/contas/{numero}/saques` | Sacar; conta corrente cobra a taxa cadastrada |
-| POST | `/api/contas/{numero}/rendimento` | Aplicar rendimento em poupança |
-| POST | `/api/contas/{numero}/emprestimos` | Solicitar empréstimo empresarial dentro do limite |
-| GET | `/api/contas/{numero}/transacoes` | Consultar histórico |
-
-Os depósitos, saques, rendimentos e empréstimos atualizam saldo, limite quando aplicável e histórico dentro de uma transação SQL com bloqueio `FOR UPDATE`. O identificador do titular no JWT restringe todas as consultas e operações às próprias contas.
-
-**Sobre os métodos HTTP:** os quatro métodos convencionais pedidos para esta API são GET, POST, PUT e DELETE. SET não é um verbo HTTP.
-
-## Testes automatizados
-
-A suíte inclui testes unitários das regras de domínio e da validação JWT, além de um teste HTTP integrado que executa cadastro, login, isolamento por titular, CRUD, movimentações, rendimento e empréstimo contra MySQL.
-
-Para rodar localmente, mantenha o MySQL ativo, prepare o banco de teste com `SistemaBancario.Api.Tests/schema-test.sql` e defina a variável de ambiente da connection string:
+No PowerShell, defina a conexão local e gere uma chave JWT de desenvolvimento:
 
 ```powershell
-$env:SCT_TEST_DB = "Server=localhost;Port=3306;Database=sistema_bancario;User ID=root;Password=SUA_SENHA;"
-dotnet test SistemaBancario.slnx --configuration Release
+$env:ConnectionStrings__Banco = "Server=127.0.0.1;Port=3306;Database=sistema_bancario;User ID=root;Password=SUA_SENHA;"
+$env:Jwt__Secret = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+dotnet restore SistemaBancario.slnx
+dotnet tool restore
 ```
 
-O GitHub Actions prepara um MySQL isolado e executa a mesma suíte automaticamente nos pushes da branch `feature/api-rest-jwt`.
+No Bash, use `export ConnectionStrings__Banco='...'` e `export Jwt__Secret="$(openssl rand -hex 32)"`. Não publique a senha nem a chave JWT no Git.
 
-## Escopo e segurança
+Escolha **uma** forma de configurar o banco:
 
-- O projeto console original e suas classes originais continuam separados e preservados.
-- Não comite `appsettings.Development.json`, senhas, JWT secrets ou connection strings pessoais.
-- O script SQL original inclui dados fictícios demonstrativos. Os CPFs desses clientes não possuem senha na API; faça um cadastro novo com um CPF de teste não utilizado.
-- A alteração de modalidade é permitida somente enquanto a conta não tiver saldo, transações, cartões ou empréstimos vinculados.
+1. **Banco novo:** com o MySQL iniciado e um usuário com permissão para criar o banco, execute `dotnet ef database update --project SistemaBancario.Api`. A migração cria o esquema. Não rode os scripts SQL no mesmo banco.
+2. **Banco do projeto Sprint_SQL:** em uma instância de teste, execute primeiro `Sprint_SQL_Nestor_Gabriel_Oliveira_Ramos.sql` e depois `Sprint_SQL_API_Migration.sql` e `Sprint_SQL_API_Tipo_Conta.sql`, nessa ordem. Se o original já foi aplicado, execute só as migrações que ainda não foram aplicadas. Não aplique a migração inicial do EF sobre tabelas já criadas.
+
+O banco de demonstração do SQL original não traz credenciais. Cadastre um usuário fictício pela interface. Credenciais antigas gravadas com BCrypt em versões prévias da API não são compatíveis com o novo `PasswordHasher` do ASP.NET Core; a API preserva os registros, mas essas credenciais não autenticam. Não apague nem reinicialize uma base que contenha dados necessários.
+
+```bash
+dotnet run --project SistemaBancario.Api
+```
+
+Abra [a interface](http://localhost:5080/) e [o Swagger](http://localhost:5080/swagger). No Swagger, registre ou autentique um usuário, copie o campo `token` e use **Authorize**. O cabeçalho usado é `Authorization: Bearer <token>`.
+
+## Demonstração
+
+1. Cadastre um cliente fictício e entre com CPF e senha.
+2. Crie uma conta corrente e deposite R$ 100,00.
+3. Saque R$ 10,00. O débito é de R$ 12,50 (inclui taxa de R$ 2,50); o saldo fica em R$ 87,50. Confira as duas movimentações no histórico.
+4. Crie outra conta sem movimentações para demonstrar edição e exclusão. Contas com movimentações ou vínculos não podem ser alteradas ou excluídas.
+5. Sem um token, o endpoint de contas retorna 401. A API filtra as operações pelo titular autenticado.
+
+A interface utiliza `fetch` e os quatro verbos do desafio: GET, POST, PUT e DELETE. Os controllers recebem e validam DTOs, os serviços coordenam as operações, os modelos preservam as regras de cada tipo de conta e o repositório persiste dados com EF Core via Pomelo. A atualização do saldo e o registro da transação ocorrem juntos, sob bloqueio da conta.
+
+## Testes
+
+Configure `SCT_TEST_DB` com uma conexão para **um banco descartável, já migrado** e `Jwt__Secret` com uma chave de teste. Rode `dotnet test SistemaBancario.slnx`. Para executar só os testes unitários sem MySQL:
+
+```bash
+dotnet test SistemaBancario.Api.Tests --filter 'FullyQualifiedName!~ApiIntegrationTests'
+```
+
+O GitHub Actions valida separadamente o esquema criado por migrations do EF Core e o banco criado pelo SQL original com a migração incremental.
+
+> As seis versões diretas da API são as do material da aula. O Pomelo 9.0.0 traz o MySqlConnector 2.4.0 como dependência transitiva. Para a atividade, mantenha o MySQL local e use dados fictícios. Antes de expor o projeto em rede, revise o [aviso de segurança do conector](https://github.com/mysql-net/MySqlConnector/security/advisories/GHSA-473q-m89c-ghf8) e atualize a dependência ou configure TLS com CA explícita.
