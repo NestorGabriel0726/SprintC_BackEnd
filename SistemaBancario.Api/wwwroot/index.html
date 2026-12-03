@@ -1,1 +1,60 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sistema Bancário</title><link rel="stylesheet" href="styles.css"></head><body><main><header><small>FORD ENTER · API REST</small><h1>Sistema Bancário</h1><p>Gerencie suas contas com autenticação segura.</p></header><section><h2>Entrar</h2><form id="login"><label>CPF<input name="cpf" required></label><label>Senha<input name="senha" type="password" required></label><button>Entrar</button></form><button id="toggle" class="link" type="button">Criar cadastro</button></section><section id="cadastro" hidden><h2>Criar cadastro</h2><form id="register"><label>Nome<input name="nome" required></label><label>CPF<input name="cpf" required></label><label>Senha (mínimo 8 caracteres)<input name="senha" type="password" minlength="8" required></label><label>Endereço<input name="endereco"></label><label>Nascimento<input name="dataNascimento" type="date"></label><button>Cadastrar</button></form></section><section id="painel" hidden><h2>Minhas contas <button id="sair" class="link">Sair</button></h2><form id="nova"><select name="tipo"><option>CORRENTE</option><option>POUPANCA</option><option>EMPRESARIAL</option></select><button>Criar conta</button></form><div id="contas"></div></section><p id="msg"></p></main><script src="app.js"></script></body></html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sistema Bancário · FORD ENTER</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <header>
+      <small>FORD ENTER · API REST C#</small>
+      <h1>Sistema Bancário</h1>
+      <p>Gerencie suas contas com autenticação JWT.</p>
+    </header>
+
+    <div id="acesso">
+      <section>
+        <h2>Entrar</h2>
+        <form id="login">
+          <label>CPF<input name="cpf" inputmode="numeric" autocomplete="username" required></label>
+          <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+          <button type="submit">Entrar</button>
+        </form>
+        <button id="toggle" class="link" type="button">Criar cadastro</button>
+      </section>
+
+      <section id="cadastro" hidden>
+        <h2>Criar cadastro</h2>
+        <form id="register">
+          <label>Nome completo<input name="nome" maxlength="100" required></label>
+          <label>CPF<input name="cpf" inputmode="numeric" minlength="11" maxlength="14" required></label>
+          <label>Senha (mínimo 8 caracteres)<input name="senha" type="password" minlength="8" autocomplete="new-password" required></label>
+          <label>Endereço<input name="endereco" maxlength="100"></label>
+          <label>Data de nascimento<input name="dataNascimento" type="date"></label>
+          <button type="submit">Cadastrar</button>
+        </form>
+      </section>
+    </div>
+
+    <section id="painel" hidden>
+      <h2>Minhas contas <button id="sair" class="link" type="button">Sair</button></h2>
+      <form id="nova">
+        <label>Tipo de conta
+          <select name="tipo">
+            <option value="CORRENTE">Corrente</option>
+            <option value="POUPANCA">Poupança</option>
+            <option value="EMPRESARIAL">Empresarial</option>
+          </select>
+        </label>
+        <button type="submit">Criar conta</button>
+      </form>
+      <div id="contas"></div>
+    </section>
+
+    <p id="msg" role="status" aria-live="polite"></p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
