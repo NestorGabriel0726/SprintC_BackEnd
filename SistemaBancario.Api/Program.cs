@@ -110,7 +110,7 @@ contas.MapPost("/", async (NovaContaRequest? request, ClaimsPrincipal user, Banc
     if (request is null || !TipoValido(request.Tipo))
         return (IResult)Results.BadRequest(new { mensagem = "Tipo deve ser CORRENTE, POUPANCA ou EMPRESARIAL." });
 
-    var conta = await db.Criar(user.FindFirstValue(ClaimTypes.NameIdentifier)!, request.Tipo.Trim().ToUpperInvariant());
+    var conta = await db.Criar(user.FindFirstValue(ClaimTypes.NameIdentifier)!, request.Tipo!.Trim().ToUpperInvariant());
     return Results.Created("/api/contas", conta);
 });
 
@@ -122,7 +122,7 @@ contas.MapPut("/{numero}", async (string numero, NovaContaRequest? request, Clai
     var updated = await db.Atualizar(
         user.FindFirstValue(ClaimTypes.NameIdentifier)!,
         numero,
-        request.Tipo.Trim().ToUpperInvariant());
+        request.Tipo!.Trim().ToUpperInvariant());
 
     return updated
         ? Results.NoContent()

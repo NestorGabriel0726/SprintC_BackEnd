@@ -23,6 +23,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     env:
+      Jwt__Secret: chave-exclusiva-de-integracao-com-mais-de-32-bytes
       SCT_TEST_DB: Server=127.0.0.1;Port=3306;Database=sistema_bancario;User ID=root;Password=root;
     steps:
       - uses: actions/checkout@v4
