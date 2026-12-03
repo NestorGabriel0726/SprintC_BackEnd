@@ -1,19 +1,124 @@
-using System.Security.Claims;using System.Text;using Microsoft.AspNetCore.Authentication.JwtBearer;using Microsoft.IdentityModel.Tokens;using SistemaBancario.Api.Data;using SistemaBancario.Api.Services;
-var b=WebApplication.CreateBuilder(args);b.Services.AddSingleton<BancoRepository>();b.Services.AddSingleton<TokenService>();b.Services.AddEndpointsApiExplorer();b.Services.AddSwaggerGen();
-var secret=b.Configuration["Jwt:Secret"];var issuer=b.Configuration["Jwt:Issuer"]!;var audience=b.Configuration["Jwt:Audience"]!;
-b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o=>{o.TokenValidationParameters=new TokenValidationParameters{ValidateIssuer=true,ValidIssuer=issuer,ValidateAudience=true,ValidAudience=audience,ValidateIssuerSigningKey=true,IssuerSigningKey=new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret??"SEGREDO_NAO_CONFIGURADO_COM_32_BYTES_MINIMO")),ValidateLifetime=true,ClockSkew=TimeSpan.FromSeconds(30)};});b.Services.AddAuthorization();
-var app=b.Build();app.UseSwagger();app.UseSwaggerUI();app.UseDefaultFiles();app.UseStaticFiles();app.UseAuthentication();app.UseAuthorization();
-app.MapGet("/api/health",()=>Results.Ok(new{status="ok"}));
-app.MapPost("/api/auth/registrar",async(Registro x,BancoRepository db,TokenService ts)=>{if(string.IsNullOrWhiteSpace(x.Nome)||string.IsNullOrWhiteSpace(x.Cpf)||x.Senha.Length<8)return Results.BadRequest(new{mensagem="Nome, CPF e senha com mínimo de 8 caracteres são obrigatórios."});try{var id=await db.Registrar(x.Nome.Trim(),x.Cpf.Trim(),x.Senha,x.Endereco,x.DataNascimento);return Results.Ok(new{token=ts.Criar(id,x.Nome,x.Cpf)});}catch(MySqlConnector.MySqlException e)when(e.Number==1062){return Results.Conflict(new{mensagem="CPF já cadastrado."});}});
-app.MapPost("/api/auth/login",async(Login x,BancoRepository db,TokenService ts)=>{var u=await db.Login(x.Cpf,x.Senha);return u is null?Results.Unauthorized():Results.Ok(new{token=ts.Criar(u.Value.id,u.Value.nome,u.Value.cpf)});});
-var g=app.MapGroup("/api/contas").RequireAuthorization();
-g.MapGet("/",async(ClaimsPrincipal p,BancoRepository d)=>Results.Ok(await d.Contas(p.FindFirstValue(ClaimTypes.NameIdentifier)!)));
-g.MapGet("/{n}",async(string n,ClaimsPrincipal p,BancoRepository d)=>{var x=await d.Conta(p.FindFirstValue(ClaimTypes.NameIdentifier)!,n);return x is null?Results.NotFound():Results.Ok(x);});
-g.MapPost("/",async(NovaConta x,ClaimsPrincipal p,BancoRepository d)=>{var t=x.Tipo.ToUpperInvariant();if(!new[]{"CORRENTE","POUPANCA","EMPRESARIAL"}.Contains(t))return Results.BadRequest();return Results.Created("/api/contas",await d.Criar(p.FindFirstValue(ClaimTypes.NameIdentifier)!,t));});
-g.MapPut("/{n}",async(string n,NovaConta x,ClaimsPrincipal p,BancoRepository d)=>{var t=x.Tipo.ToUpperInvariant();if(!new[]{"CORRENTE","POUPANCA","EMPRESARIAL"}.Contains(t))return Results.BadRequest();return await d.Atualizar(p.FindFirstValue(ClaimTypes.NameIdentifier)!,n,t)?Results.NoContent():Results.NotFound();});
-g.MapDelete("/{n}",async(string n,ClaimsPrincipal p,BancoRepository d)=>await d.Excluir(p.FindFirstValue(ClaimTypes.NameIdentifier)!,n)?Results.NoContent():Results.Conflict(new{mensagem="Conta não encontrada ou possui vínculos."}));
-g.MapPost("/{n}/depositos",async(string n,MovimentacaoRequest x,ClaimsPrincipal p,BancoRepository d)=>{try{var s=await d.Movimentar(p.FindFirstValue(ClaimTypes.NameIdentifier)!,n,x.Valor,true);return s is null?Results.NotFound():Results.Ok(new{saldo=s});}catch(ArgumentOutOfRangeException e){return Results.BadRequest(new{mensagem=e.Message});}});
-g.MapPost("/{n}/saques",async(string n,MovimentacaoRequest x,ClaimsPrincipal p,BancoRepository d)=>{try{var s=await d.Movimentar(p.FindFirstValue(ClaimTypes.NameIdentifier)!,n,x.Valor,false);return s is null?Results.NotFound():Results.Ok(new{saldo=s});}catch(Exception e)when(e is ArgumentOutOfRangeException or InvalidOperationException){return Results.BadRequest(new{mensagem=e.Message});}});
-g.MapGet("/{n}/transacoes",async(string n,ClaimsPrincipal p,BancoRepository d)=>Results.Ok(await d.Historico(p.FindFirstValue(ClaimTypes.NameIdentifier)!,n)));
+using System.Security.Claims;
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+using SistemaBancario.Api.Data;
+using SistemaBancario.Api.Services;
+
+var builder = WebApplication.CreateBuilder(args);
+var jwtSecret = builder.Configuration["Jwt:Secret"];
+if (string.IsNullOrWhiteSpace(jwtSecret) || Encoding.UTF8.GetByteCount(jwtSecret) < 32)
+    throw new InvalidOperationException("Configure Jwt:Secret com pelo menos 32 bytes usando User Secrets ou variável de ambiente.");
+var issuer = builder.Configuration["Jwt:Issuer"] ?? "SistemaBancario.Api";
+var audience = builder.Configuration["Jwt:Audience"] ?? "SistemaBancario.Frontend";
+
+builder.Services.AddSingleton<BancoRepository>();
+builder.Services.AddSingleton<TokenService>();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true, ValidIssuer = issuer,
+        ValidateAudience = true, ValidAudience = audience,
+        ValidateIssuerSigningKey = true,
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
+        ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30)
+    };
+});
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+app.UseSwagger();
+app.UseSwaggerUI();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+app.MapPost("/api/auth/registrar", async (RegistroRequest request, BancoRepository db, TokenService tokens) =>
+{
+    if (request is null || string.IsNullOrWhiteSpace(request.Nome) || string.IsNullOrWhiteSpace(request.Cpf) ||
+        string.IsNullOrWhiteSpace(request.Senha) || request.Senha.Length < 8)
+        return (IResult)Results.BadRequest(new { mensagem = "Nome, CPF e senha com mínimo de 8 caracteres são obrigatórios." });
+    try
+    {
+        var id = await db.Registrar(request.Nome.Trim(), request.Cpf.Trim(), request.Senha, request.Endereco, request.DataNascimento);
+        return Results.Ok(new { token = tokens.Criar(id, request.Nome.Trim(), request.Cpf.Trim()) });
+    }
+    catch (MySqlConnector.MySqlException ex) when (ex.Number == 1062)
+    {
+        return Results.Conflict(new { mensagem = "CPF já cadastrado." });
+    }
+});
+app.MapPost("/api/auth/login", async (LoginRequest request, BancoRepository db, TokenService tokens) =>
+{
+    if (request is null || string.IsNullOrWhiteSpace(request.Cpf) || string.IsNullOrWhiteSpace(request.Senha))
+        return (IResult)Results.BadRequest(new { mensagem = "CPF e senha são obrigatórios." });
+    var user = await db.Login(request.Cpf.Trim(), request.Senha);
+    if (user is null) return Results.Unauthorized();
+    return Results.Ok(new { token = tokens.Criar(user.Value.id, user.Value.nome, user.Value.cpf) });
+});
+
+var contas = app.MapGroup("/api/contas").RequireAuthorization();
+contas.MapGet("/", async (ClaimsPrincipal user, BancoRepository db) =>
+    Results.Ok(await db.Contas(user.FindFirstValue(ClaimTypes.NameIdentifier)!)));
+contas.MapGet("/{numero}", async (string numero, ClaimsPrincipal user, BancoRepository db) =>
+{
+    var conta = await db.Conta(user.FindFirstValue(ClaimTypes.NameIdentifier)!, numero);
+    return conta is null ? (IResult)Results.NotFound() : Results.Ok(conta);
+});
+contas.MapPost("/", async (NovaContaRequest request, ClaimsPrincipal user, BancoRepository db) =>
+{
+    if (request is null || !TipoValido(request.Tipo))
+        return (IResult)Results.BadRequest(new { mensagem = "Tipo deve ser CORRENTE, POUPANCA ou EMPRESARIAL." });
+    var conta = await db.Criar(user.FindFirstValue(ClaimTypes.NameIdentifier)!, request.Tipo.Trim().ToUpperInvariant());
+    return Results.Created("/api/contas", conta);
+});
+contas.MapPut("/{numero}", async (string numero, NovaContaRequest request, ClaimsPrincipal user, BancoRepository db) =>
+{
+    if (request is null || !TipoValido(request.Tipo))
+        return (IResult)Results.BadRequest(new { mensagem = "Tipo deve ser CORRENTE, POUPANCA ou EMPRESARIAL." });
+    var updated = await db.Atualizar(user.FindFirstValue(ClaimTypes.NameIdentifier)!, numero, request.Tipo.Trim().ToUpperInvariant());
+    return updated ? Results.NoContent() : Results.Conflict(new { mensagem = "Conta não encontrada ou não pode ser alterada." });
+});
+contas.MapDelete("/{numero}", async (string numero, ClaimsPrincipal user, BancoRepository db) =>
+{
+    var deleted = await db.Excluir(user.FindFirstValue(ClaimTypes.NameIdentifier)!, numero);
+    return deleted ? Results.NoContent() : Results.Conflict(new { mensagem = "Conta não encontrada ou possui saldo ou vínculos." });
+});
+contas.MapPost("/{numero}/depositos", async (string numero, MovimentacaoRequest request, ClaimsPrincipal user, BancoRepository db) =>
+{
+    if (request is null || request.Valor <= 0)
+        return (IResult)Results.BadRequest(new { mensagem = "O valor do depósito deve ser positivo." });
+    var balance = await db.Movimentar(user.FindFirstValue(ClaimTypes.NameIdentifier)!, numero, request.Valor, true);
+    return balance is null ? Results.NotFound() : Results.Ok(new { saldo = balance });
+});
+contas.MapPost("/{numero}/saques", async (string numero, MovimentacaoRequest request, ClaimsPrincipal user, BancoRepository db) =>
+{
+    if (request is null || request.Valor <= 0)
+        return (IResult)Results.BadRequest(new { mensagem = "O valor do saque deve ser positivo." });
+    try
+    {
+        var balance = await db.Movimentar(user.FindFirstValue(ClaimTypes.NameIdentifier)!, numero, request.Valor, false);
+        return balance is null ? Results.NotFound() : Results.Ok(new { saldo = balance });
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.BadRequest(new { mensagem = ex.Message });
+    }
+});
+contas.MapGet("/{numero}/transacoes", async (string numero, ClaimsPrincipal user, BancoRepository db) =>
+    Results.Ok(await db.Historico(user.FindFirstValue(ClaimTypes.NameIdentifier)!, numero)));
+
 app.Run();
-record Registro(string Nome,string Cpf,string Senha,string? Endereco,DateTime? DataNascimento);record Login(string Cpf,string Senha);record NovaConta(string Tipo);record MovimentacaoRequest(decimal Valor);
+
+static bool TipoValido(string? tipo) =>
+    tipo is not null && new[] { "CORRENTE", "POUPANCA", "EMPRESARIAL" }.Contains(tipo.Trim().ToUpperInvariant());
+
+record RegistroRequest(string Nome, string Cpf, string Senha, string? Endereco, DateTime? DataNascimento);
+record LoginRequest(string Cpf, string Senha);
+record NovaContaRequest(string Tipo);
+record MovimentacaoRequest(decimal Valor);

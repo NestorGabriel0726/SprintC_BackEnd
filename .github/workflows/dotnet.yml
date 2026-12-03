@@ -6,7 +6,7 @@ on:
     branches: [feature/api-rest-jwt]
   workflow_dispatch:
 jobs:
-  build:
+  build-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,3 +18,5 @@ jobs:
         run: dotnet restore SistemaBancario.slnx
       - name: Build
         run: dotnet build SistemaBancario.slnx --configuration Release --no-restore
+      - name: Unit tests
+        run: dotnet test SistemaBancario.slnx --configuration Release --no-build --verbosity normal
