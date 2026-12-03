@@ -34,6 +34,7 @@ public sealed class BancoApiFactory : WebApplicationFactory<Program>
 
 public sealed class ApiIntegrationTests(BancoApiFactory factory) : IClassFixture<BancoApiFactory>
 {
+    private readonly BancoApiFactory _factory = factory;
     private readonly HttpClient _client = factory.CreateClient();
 
     [Fact]
@@ -141,7 +142,7 @@ public sealed class ApiIntegrationTests(BancoApiFactory factory) : IClassFixture
         var exclusao = await _client.DeleteAsync($"/api/contas/{contaVaziaNumero}");
         Assert.Equal(HttpStatusCode.NoContent, exclusao.StatusCode);
 
-        var segundoCliente = factory.CreateClient();
+        var segundoCliente = _factory.CreateClient();
         var cpfSegundo = GerarCpfTeste();
         var registroSegundo = await segundoCliente.PostAsJsonAsync("/api/auth/registrar", new
         {
