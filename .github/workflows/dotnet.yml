@@ -1,22 +1,45 @@
-name: Build and test .NET
+name: Build, test and MySQL integration
 on:
   push:
     branches: [feature/api-rest-jwt]
   pull_request:
     branches: [feature/api-rest-jwt]
   workflow_dispatch:
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: sistema_bancario
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      SCT_TEST_DB: Server=127.0.0.1;Port=3306;Database=sistema_bancario;User ID=root;Password=root;
     steps:
       - uses: actions/checkout@v4
       - name: Install .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Prepare MySQL test schema
+        run: |
+          for attempt in {1..30}; do
+            mysqladmin ping -h 127.0.0.1 -uroot -proot && break
+            sleep 2
+          done
+          mysql -h 127.0.0.1 -uroot -proot sistema_bancario < SistemaBancario.Api.Tests/schema-test.sql
       - name: Restore
         run: dotnet restore SistemaBancario.slnx
       - name: Build
         run: dotnet build SistemaBancario.slnx --configuration Release --no-restore
-      - name: Unit tests
+      - name: Unit and HTTP integration tests
         run: dotnet test SistemaBancario.slnx --configuration Release --no-build --verbosity normal
